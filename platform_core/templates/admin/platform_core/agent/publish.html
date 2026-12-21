@@ -1,0 +1,32 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static admin_urls %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/forms.css' %}">{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">Agents</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'change' agent.pk %}">{{ agent }}</a>
+&rsaquo; Publish
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+{% for problem in problems %}<p class="errornote">{{ problem }}</p>{% endfor %}
+{% if warnings %}<ul class="messagelist">{% for warning in warnings %}<li class="warning">{{ warning }}</li>{% endfor %}</ul>{% endif %}
+<fieldset class="module aligned">
+<h2>{% if agent.provider_agent_id %}Update the agent in ElevenLabs{% else %}Create the agent in ElevenLabs{% endif %}</h2>
+<div class="form-row"><strong>Status:</strong> {{ status }}</div>
+<div class="form-row"><strong>Name:</strong> {{ payload.name }}</div>
+<div class="form-row"><strong>Greeting:</strong> {{ agent.greeting }}</div>
+<div class="form-row"><strong>LLM:</strong> {{ payload.conversation_config.agent.prompt.llm }}</div>
+<div class="form-row"><strong>Voice ID:</strong> {{ payload.conversation_config.tts.voice_id }}</div>
+<div class="form-row"><strong>Longest call:</strong> {{ agent.max_call_minutes }} minutes</div>
+<div class="form-row"><strong>Transfer to:</strong> {{ agent.transfer_phone|default:"no transfer" }}</div>
+<div class="form-row"><strong>Tools:</strong> {% for tool in tools %}{{ tool.name }}{% if not forloop.last %}, {% endif %}{% empty %}none{% endfor %}</div>
+<div class="form-row"><strong>Prompt</strong><pre style="white-space: pre-wrap">{{ payload.conversation_config.agent.prompt.prompt }}</pre></div>
+</fieldset>
+<form method="post">{% csrf_token %}
+<div class="submit-row"><input type="submit" class="default" value="Publish now"{% if problems %} disabled{% endif %}></div>
+</form>
+</div>
+{% endblock %}

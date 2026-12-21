@@ -1,0 +1,33 @@
+# Builds the same containers as the server and runs the tests on PostgreSQL.
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PUBLIC_BASE_URL: https://check.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - name: Throwaway keys
+        run: |
+          echo "SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          echo "ENCRYPTION_KEY=$(python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")" >> "$GITHUB_ENV"
+      - run: docker compose up --build --detach --wait --wait-timeout 180
+      - run: docker compose exec -T web python manage.py seed_demo --api-url https://api.example.com
+      - run: docker compose exec -T web python manage.py test
+      - run: docker compose exec -T web python manage.py makemigrations --check --dry-run
+      - name: Admin page through the proxy headers
+        run: |
+          docker compose exec -T web python -c "
+          import urllib.request
+          request = urllib.request.Request('http://127.0.0.1:8000/admin/login/', headers={
+              'Host': 'check.example.com', 'X-Forwarded-Proto': 'https'})
+          page = urllib.request.urlopen(request, timeout=10)
+          assert page.status == 200 and '/static/admin/css/base.' in page.read().decode()
+          print('ok')"
+      - if: failure()
+        run: docker compose logs

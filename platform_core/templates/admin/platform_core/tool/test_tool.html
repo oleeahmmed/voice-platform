@@ -1,0 +1,53 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static admin_urls %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/forms.css' %}">{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">Tools</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'change' tool.pk %}">{{ tool }}</a>
+&rsaquo; Test
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+<p>Uses the last saved settings. {{ tool.method }} {{ tool.connection.base_url }}{{ tool.path }}</p>
+{% if inactive %}<p class="errornote">This tool or its connection is not active, so agents cannot use it yet. Testing still works.</p>{% endif %}
+
+<form method="post">{% csrf_token %}
+<fieldset class="module aligned">
+<h2>Values</h2>
+{% for field in form %}
+<div class="form-row{% if field.errors %} errors{% endif %}">
+{{ field.errors }}
+<div>{{ field.label_tag }}{{ field }}</div>
+{% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+</div>
+{% empty %}
+<div class="form-row">This tool needs no values.</div>
+{% endfor %}
+</fieldset>
+<div class="submit-row">
+<button type="submit" class="button default" style="padding: 10px 15px" name="action" value="run">Run</button>
+<button type="submit" class="button" style="padding: 10px 15px" name="action" value="preview">Preview (sends nothing)</button>
+</div>
+</form>
+
+{% if preview %}
+<fieldset class="module"><h2>Preview - nothing was sent</h2>
+<div class="form-row"><pre style="white-space: pre-wrap">{{ preview }}</pre></div>
+</fieldset>
+{% endif %}
+
+{% if result %}
+<fieldset class="module"><h2>Result: {{ result.outcome_label }}</h2>
+{% if hint %}<div class="form-row"><strong>What to check:</strong> {{ hint }}</div>{% endif %}
+<div class="form-row">HTTP status: {{ result.http_status|default_if_none:"no answer" }} &nbsp;|&nbsp; Time: {{ duration_ms }} ms</div>
+<div class="form-row"><strong>What the agent sees</strong><pre style="white-space: pre-wrap">{{ agent_view }}</pre></div>
+{% if result.answer_fields %}
+<div class="form-row"><strong>Field names in the API answer</strong> (you can use these in "Response fields")<ul>{% for name in result.answer_fields %}<li><code>{{ name }}</code></li>{% endfor %}</ul></div>
+{% endif %}
+</fieldset>
+{% endif %}
+</div>
+{% endblock %}

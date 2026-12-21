@@ -1,0 +1,26 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static admin_urls %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/forms.css' %}">{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">Phone numbers</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'change' number.pk %}">{{ number }}</a>
+&rsaquo; Connect
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+{% for problem in problems %}<p class="errornote">{{ problem }}</p>{% endfor %}
+<ul class="messagelist"><li class="warning">Connecting replaces what this number does in Twilio now. From then on the agent answers every call to it.</li></ul>
+<fieldset class="module aligned">
+<h2>Connect this number</h2>
+<div class="form-row"><strong>Number:</strong> {{ number.phone_number }}</div>
+<div class="form-row"><strong>Answered by:</strong> {{ number.agent|default_if_none:"nobody" }}</div>
+<div class="form-row"><strong>Status:</strong> {{ status }}</div>
+</fieldset>
+<form method="post">{% csrf_token %}
+<div class="submit-row"><input type="submit" class="default" value="Connect now"{% if problems %} disabled{% endif %}></div>
+</form>
+</div>
+{% endblock %}

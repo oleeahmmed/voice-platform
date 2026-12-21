@@ -1,0 +1,21 @@
+# Secrets and local data never go into an image
+.env
+.env.*
+*.sqlite3
+*.pem
+*.key
+
+# Not needed on the server
+.git
+.gitignore
+.gitattributes
+.github
+.dockerignore
+Dockerfile
+docker-compose*.yml
+*.md
+.venv/
+venv/
+staticfiles/
+**/__pycache__
+**/*.py[cod]

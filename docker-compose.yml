@@ -1,0 +1,47 @@
+# One deploy: the web server and its own PostgreSQL.
+# In Dokploy: put the values in the Environment tab, and point the domain at
+# service "web", port 8000. See DEPLOY.md.
+
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      DEBUG: "False"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      DATABASE_URL: postgres://voice_platform:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@voice-platform-db:5432/voice_platform
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+    expose:
+      - "8000"
+    depends_on:
+      voice-platform-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 60s
+
+  # The name is unique, because web also shares a network with Dokploy's other apps.
+  voice-platform-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: voice_platform
+      POSTGRES_USER: voice_platform
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voice_platform -d voice_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres:
