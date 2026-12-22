@@ -1,23 +1,25 @@
-"""Check ElevenLabs post-call webhooks and save the call."""
+"""Check Fish Audio post-call webhooks and save the call."""
 
 import hashlib
 import hmac
 import time
-from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+
+from django.utils.dateparse import parse_datetime
 
 from ..models import Agent, Call, ProviderWebhook
 from .crypto import SecretUnreadable
 
-MAX_AGE_SECONDS = 30 * 60
+MAX_AGE_SECONDS = 5 * 60
 
 
 def is_genuine(body, header, now=None):
-    """The header looks like: t=1739537297,v0=<sha256 of "t.body">."""
-    parts = dict(part.split('=', 1) for part in header.split(',') if '=' in part)
-    sent_at, signature = parts.get('t', ''), parts.get('v0', '')
-    if not (sent_at.isascii() and sent_at.isdigit()) or not signature:
+    """The header looks like: t=1784808000,v1=<sha256 of "t.body">. It can have several v1."""
+    parts = [part.strip().partition('=') for part in header.split(',')]
+    times = [value for key, _, value in parts if key == 't']
+    signatures = [value for key, _, value in parts if key == 'v1' and value]
+    if len(times) != 1 or not (times[0].isascii() and times[0].isdigit()):
         return False
+    sent_at = times[0]
     if abs((now or time.time()) - int(sent_at)) > MAX_AGE_SECONDS:
         return False
     for webhook in ProviderWebhook.objects.all():
@@ -28,57 +30,67 @@ def is_genuine(body, header, now=None):
         expected = hmac.new(
             secret.encode(), sent_at.encode() + b'.' + body, hashlib.sha256
         ).hexdigest()
-        if hmac.compare_digest(expected.encode(), signature.encode()):
+        if any(hmac.compare_digest(expected.encode(), item.encode()) for item in signatures):
             return True
     return False
 
 
 def save_call(event):
     """Return the saved call, or None when the event is not about one of our agents."""
-    data = event.get('data')
-    if event.get('type') != 'post_call_transcription' or not isinstance(data, dict):
+    session = event.get('session')
+    # "call.analyzed" is the last event of every call and the only one with the transcript.
+    if event.get('event') != 'call.analyzed' or not isinstance(session, dict):
         return None
-    conversation_id = data.get('conversation_id')
-    agent = Agent.objects.filter(provider_agent_id=data.get('agent_id') or '-').first()
-    if agent is None or not conversation_id:
+    session_id = session.get('session_id')
+    agent = Agent.objects.filter(provider_agent_id=session.get('agent_id') or '-').first()
+    if agent is None or not session_id:
         return None
 
-    metadata = data.get('metadata') or {}
-    analysis = data.get('analysis') or {}
-    phone_call = metadata.get('phone_call') or {}
-    # ElevenLabs may send the same call again, so the conversation ID decides.
+    analysis = event.get('analysis') or {}
+    is_phone = session.get('source') == 'phone'
+    values = {
+        'agent': agent,
+        'caller_phone': str(session.get('caller_number') or '')[:32],
+        'direction': str(session.get('direction') or 'phone')[:20] if is_phone else 'browser',
+        'started_at': _moment(session.get('started_at')),
+        'duration_seconds': _whole_number(session.get('duration_seconds')),
+        'result': str(_named(analysis.get('criteria_results'), 'caller_helped', 'result') or 'unknown')[:20],
+        'title': str(_named(analysis.get('data'), 'call_title', 'value') or '')[:200],
+        'summary': str(analysis.get('summary') or ''),
+        'end_reason': str(session.get('end_reason') or '')[:200],
+    }
+    transcript = _transcript(event.get('items'), agent.name)
+    if transcript:  # A repeated analysis can come without it. Then keep the saved one.
+        values['transcript'] = transcript
+    # Fish Audio may send the same call again, so the session ID decides.
     call, _ = Call.objects.update_or_create(
-        conversation_id=str(conversation_id)[:100],
-        defaults={
-            'agent': agent,
-            'caller_phone': str(phone_call.get('external_number') or '')[:32],
-            'direction': str(phone_call.get('direction') or 'browser')[:20],
-            'started_at': _moment(metadata.get('start_time_unix_secs')),
-            'duration_seconds': _whole_number(metadata.get('call_duration_secs')),
-            'result': str(analysis.get('call_successful') or 'unknown')[:20],
-            'title': str(analysis.get('call_summary_title') or '')[:200],
-            'summary': str(analysis.get('transcript_summary') or ''),
-            'end_reason': str(metadata.get('termination_reason') or '')[:200],
-            'cost_usd': _money(metadata.get('cost_fiat')),
-            'transcript': _transcript(data.get('transcript'), agent.name),
-        },
+        conversation_id=str(session_id)[:100], defaults=values
     )
     return call
 
 
-def _transcript(turns, agent_name):
+def _named(entries, name, key):
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict) and entry.get('name') == name:
+            return entry.get(key)
+    return None
+
+
+def _transcript(items, agent_name):
+    speakers = {'assistant': agent_name, 'user': 'Caller'}
     lines = []
-    for turn in turns if isinstance(turns, list) else []:
-        if isinstance(turn, dict) and turn.get('message'):
-            speaker = agent_name if turn.get('role') == 'agent' else 'Caller'
-            lines.append(f'{speaker}: {turn["message"]}')
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get('type') == 'message' and item.get('content'):
+            speaker = speakers.get(item.get('role'))
+            if speaker:
+                lines.append(f'{speaker}: {item["content"]}')
     return '\n'.join(lines)
 
 
-def _moment(seconds):
+def _moment(text):
     try:
-        return datetime.fromtimestamp(int(seconds), timezone.utc)
-    except (TypeError, ValueError, OverflowError, OSError):
+        return parse_datetime(str(text or ''))
+    except ValueError:
         return None
 
 
@@ -87,11 +99,3 @@ def _whole_number(value):
         return max(0, int(value))
     except (TypeError, ValueError, OverflowError):
         return 0
-
-
-def _money(value):
-    try:
-        amount = Decimal(str(value))
-        return amount if amount.is_finite() and abs(amount) < 10_000 else None
-    except InvalidOperation:
-        return None

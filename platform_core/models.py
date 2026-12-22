@@ -49,9 +49,9 @@ class Agent(models.Model):
     instructions = models.TextField(
         help_text='What this agent should do for callers. Safety rules are added automatically.'
     )
-    voice_id = models.CharField(max_length=64, blank=True, help_text='ElevenLabs voice ID.')
+    voice_id = models.CharField(max_length=64, blank=True, help_text='Fish Audio voice ID. Empty = platform default.')
     llm_model = models.CharField(
-        max_length=64, blank=True, help_text='Model name in ElevenLabs. Empty = platform default.'
+        max_length=64, blank=True, help_text='Model name in Fish Audio. Empty = platform default.'
     )
     transfer_phone = models.CharField(
         max_length=16,
@@ -63,9 +63,8 @@ class Agent(models.Model):
         'Tool', blank=True, related_name='agents', help_text='Tools this agent may use.'
     )
     encrypted_gateway_token = models.TextField(blank=True, editable=False)
-    # Set by services/elevenlabs.py when the agent is published.
+    # Set by services/fish.py when the agent is published.
     provider_agent_id = models.CharField(max_length=100, blank=True, editable=False)
-    provider_secret_id = models.CharField(max_length=100, blank=True, editable=False)
     published_at = models.DateTimeField(null=True, editable=False)
     published_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     max_call_minutes = models.PositiveSmallIntegerField(
@@ -289,10 +288,10 @@ class ToolParameter(models.Model):
 
 
 class PublishedTool(models.Model):
-    """Which ElevenLabs tool belongs to which tool of an agent."""
+    """Which Fish Audio tool belongs to which tool of an agent."""
 
     agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name='published_tools')
-    # Kept when the tool is deleted here, so it can still be removed in ElevenLabs.
+    # Kept when the tool is deleted here, so it can still be removed in Fish Audio.
     tool = models.ForeignKey(Tool, on_delete=models.SET_NULL, null=True, related_name='+')
     provider_tool_id = models.CharField(max_length=100)
 
@@ -306,10 +305,9 @@ class PublishedTool(models.Model):
 
 
 class ProviderWebhook(models.Model):
-    """The ElevenLabs webhook that reports finished calls to this server."""
+    """Secret that Fish Audio uses to sign its reports about finished calls."""
 
     url = models.CharField(max_length=300, unique=True)
-    provider_webhook_id = models.CharField(max_length=100)
     encrypted_secret = models.TextField()
 
     def __str__(self):
@@ -354,7 +352,7 @@ class PhoneNumber(models.Model):
 
 
 class Call(models.Model):
-    """One finished conversation, saved from the ElevenLabs webhook."""
+    """One finished conversation, saved from the Fish Audio webhook."""
 
     conversation_id = models.CharField(max_length=100, unique=True)
     agent = models.ForeignKey(Agent, on_delete=models.SET_NULL, null=True, related_name='calls')
@@ -362,12 +360,11 @@ class Call(models.Model):
     caller_phone = models.CharField(max_length=32, blank=True)
     started_at = models.DateTimeField(null=True, db_index=True)
     duration_seconds = models.PositiveIntegerField(default=0)
-    result = models.CharField(max_length=20, blank=True, help_text="ElevenLabs' own opinion.")
+    result = models.CharField(max_length=20, blank=True, help_text="Fish Audio's own opinion.")
     title = models.CharField(max_length=200, blank=True)
     summary = models.TextField(blank=True)
     transcript = models.TextField(blank=True)
     end_reason = models.CharField(max_length=200, blank=True)
-    cost_usd = models.DecimalField('cost (USD)', max_digits=10, decimal_places=4, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -1,14 +1,16 @@
-"""Connect a Twilio number to an agent through ElevenLabs."""
+"""Connect a Twilio number to an agent in Fish Audio."""
 
 from django.utils import timezone
 
-from . import elevenlabs
+from . import fish, twilio
 from .crypto import SecretUnreadable
-from .elevenlabs import PublishError
+from .fish import PublishError
+
+DEFAULT_SIP_URI = 'sip:sip.fish.audio;transport=tcp'
 
 
 def problems(number):
-    found = elevenlabs.key_problems()
+    found = fish.key_problems()
     if number.agent is None:
         if not number.provider_phone_id:
             found.append('Choose an agent first.')
@@ -30,38 +32,35 @@ def connect(number):
         raise PublishError(str(exc)) from exc
 
     agent_id = number.agent.provider_agent_id if number.agent else None
-    label = number.label or number.phone_number
-    old_id = number.provider_phone_id
-    with elevenlabs.new_client() as client:
-        new_id = elevenlabs.update_or_create(
-            client,
-            old_id and f'/v1/convai/phone-numbers/{old_id}',
-            {'agent_id': agent_id, 'label': label},
-            '/v1/convai/phone-numbers',
+    values = {'agent_id': agent_id, 'label': number.label or number.phone_number}
+    with fish.new_client() as client:
+        answer = fish.update_or_create(
+            client, number.provider_phone_id, '/v1/agent/phone-numbers',
+            values,
             {
-                'provider': 'twilio',
+                **values,
+                'provider': 'sip',
                 'phone_number': number.phone_number,
-                'label': label,
-                'sid': number.twilio_account_sid,
-                'token': token,
-                'agent_id': agent_id,
-                'enable_sms': False,
+                'inbound_allowed_addresses': twilio.SIGNALING_ADDRESSES,
             },
             'phone_number_id',
         )
-    if new_id:
-        number.provider_phone_id = new_id
+    number.provider_phone_id = answer['phone_number_id']
+    number.save(update_fields=['provider_phone_id'])
+
+    # Last, so Twilio sends calls only when Fish Audio is ready for them.
+    twilio.route_to_sip(number, token, answer.get('sip_origination_uri') or DEFAULT_SIP_URI)
     number.connected_agent_id = agent_id or ''
     number.connected_at = timezone.now()
-    number.save(update_fields=['provider_phone_id', 'connected_agent_id', 'connected_at'])
+    number.save(update_fields=['connected_agent_id', 'connected_at'])
 
 
 def status(number):
-    if not number.provider_phone_id:
+    if not number.connected_at:
         return 'Not connected'
     wanted = number.agent.provider_agent_id if number.agent else ''
     if number.connected_agent_id != wanted:
         return 'Changed. Press Connect again to use the change.'
     if not wanted:
-        return 'Connected to ElevenLabs, but no agent answers'
+        return 'Connected to Fish Audio, but no agent answers'
     return f'Connected. {number.agent.name} answers this number.'

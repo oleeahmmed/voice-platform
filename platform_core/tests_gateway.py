@@ -286,7 +286,7 @@ class RealConnectionTests(SimpleTestCase):
 
 class GatewayTests(TestCase):
     def call(self, agent, token, tool='lookup', data=None):
-        headers = {'X-Agent-Token': token} if token else {}
+        headers = {'Authorization': f'Bearer {token}'} if token else {}
         return self.client.post(
             reverse('gateway-tool', args=[agent.pk, tool]), data or {},
             content_type='application/json', headers=headers,

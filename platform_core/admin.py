@@ -25,7 +25,7 @@ from .models import (
     ToolCall,
     ToolParameter,
 )
-from .services import elevenlabs, phone_numbers
+from .services import fish, phone_numbers
 from .services.prompts import build_prompt
 from .services.tool_hints import explain
 from .services.tool_runner import preview_tool, test_tool
@@ -80,7 +80,7 @@ class AgentAdmin(admin.ModelAdmin):
         if agent is None or not agent.published_at:
             return 'Not published'
         when = f'{agent.published_at:%Y-%m-%d %H:%M} UTC'
-        if elevenlabs.is_up_to_date(agent):
+        if fish.is_up_to_date(agent):
             return f'Published {when}'
         return f'Changed since the last publish ({when}). Publish again to use the changes.'
 
@@ -98,13 +98,11 @@ class AgentAdmin(admin.ModelAdmin):
             raise PermissionDenied
         if request.method == 'POST':
             try:
-                remarks = elevenlabs.publish(agent)
-            except elevenlabs.PublishError as exc:
+                fish.publish(agent)
+            except fish.PublishError as exc:
                 messages.error(request, str(exc))
             else:
                 messages.success(request, f'{agent} is published.')
-                for remark in remarks:
-                    messages.warning(request, remark)
                 return redirect('admin:platform_core_agent_change', agent.pk)
         context = {
             **self.admin_site.each_context(request),
@@ -112,10 +110,10 @@ class AgentAdmin(admin.ModelAdmin):
             'opts': self.opts,
             'agent': agent,
             'status': self.publish_status(agent),
-            'payload': elevenlabs.agent_payload(agent, []),
-            'tools': elevenlabs.tools_to_publish(agent),
-            'problems': elevenlabs.problems(agent),
-            'warnings': elevenlabs.warnings(agent),
+            'config': fish.agent_config(agent, []),
+            'tools': fish.tools_to_publish(agent),
+            'problems': fish.problems(agent),
+            'warnings': fish.warnings(agent),
         }
         return TemplateResponse(request, 'admin/platform_core/agent/publish.html', context)
 
@@ -248,7 +246,7 @@ class PhoneNumberAdmin(admin.ModelAdmin):
     ]
 
     def get_readonly_fields(self, request, obj=None):
-        # ElevenLabs knows this number, so another number must be a new entry.
+        # Fish Audio knows this number, so another number must be a new entry.
         connected = ['phone_number'] if obj and obj.provider_phone_id else []
         return [*self.readonly_fields, *connected]
 
@@ -271,7 +269,7 @@ class PhoneNumberAdmin(admin.ModelAdmin):
         if request.method == 'POST':
             try:
                 phone_numbers.connect(number)
-            except elevenlabs.PublishError as exc:
+            except fish.PublishError as exc:
                 messages.error(request, str(exc))
             else:
                 messages.success(request, phone_numbers.status(number))
@@ -290,7 +288,7 @@ class PhoneNumberAdmin(admin.ModelAdmin):
 @admin.register(Call)
 class CallAdmin(admin.ModelAdmin):
     list_display = [
-        'started_at', 'agent', 'caller_phone', 'title', 'result', 'duration_seconds', 'cost_usd',
+        'started_at', 'agent', 'caller_phone', 'title', 'result', 'duration_seconds',
     ]
     list_filter = ['result', 'direction', 'agent__business', 'started_at']
     list_select_related = ['agent__business']

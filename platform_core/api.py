@@ -44,7 +44,8 @@ def authenticated_agent(agent_id, token):
 @authentication_classes([])
 @permission_classes([])  # The agent token below is the login.
 def run_agent_tool(request, agent_id, tool_name):
-    agent = authenticated_agent(agent_id, request.headers.get('X-Agent-Token', ''))
+    scheme, _, token = request.headers.get('Authorization', '').partition(' ')
+    agent = authenticated_agent(agent_id, token if scheme == 'Bearer' else '')
     if agent is None:
         return Response({'detail': 'Not allowed.'}, status=status.HTTP_401_UNAUTHORIZED)
     serializer = GatewayRequestSerializer(data=request.data)
@@ -63,14 +64,14 @@ def run_agent_tool(request, agent_id, tool_name):
 
 @csrf_exempt
 @require_POST
-def elevenlabs_webhook(request):
+def fish_webhook(request):
     """A plain Django view: the signature covers the exact bytes of the body."""
-    if not calls.is_genuine(request.body, request.headers.get('ElevenLabs-Signature', '')):
+    if not calls.is_genuine(request.body, request.headers.get('X-Fish-Webhook-Signature', '')):
         return JsonResponse({'detail': 'Invalid signature.'}, status=401)
     try:
         event = json.loads(request.body)
     except ValueError:
         return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
-    # Unknown events are accepted too: repeated errors make ElevenLabs switch the webhook off.
+    # Unknown events are accepted too: an error would make Fish Audio send them again.
     saved = calls.save_call(event) if isinstance(event, dict) else None
     return JsonResponse({'saved': saved is not None})

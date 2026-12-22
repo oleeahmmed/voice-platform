@@ -656,3 +656,23 @@ Platform-er tool engine-e **ek line-o code bodlate hoyni**. `demo_data.py`-te ja
 8. Asol phone theke call, tarpor **Calls** dekhun.
 
 Deploy-er niyom: [DEPLOY.md](DEPLOY.md)
+
+---
+
+## Dhap 11: Fish Audio (`fish` branch)
+
+`main` branch ElevenLabs-er, `fish` branch Fish Audio-r. Duita alada chole. Upor-er dhap gulote jekhane ElevenLabs lekha, ei branch-e shekhane Fish Audio.
+
+| | `main` (ElevenLabs) | `fish` (Fish Audio) |
+|---|---|---|
+| Agent publish | `services/elevenlabs.py` | `services/fish.py` |
+| API key | `ELEVENLABS_API_KEY` | `FISH_API_KEY` |
+| Tool-er login | `X-Agent-Token` | `Authorization: Bearer` (Fish eta ar kokhono dekhay na) |
+| Webhook | `/api/webhooks/elevenlabs/` | `/api/webhooks/fish/` |
+| Twilio | ElevenLabs nije jukto kore | SIP trunk, `services/twilio.py` banay |
+| Local database | `db.sqlite3` | `db-fish.sqlite3` |
+| Default LLM | Claude Haiku 5.5 | Claude Haiku 5.5 (Fish-e token-er dam alada) |
+
+- `.env.example` duita branch-e eki rakha hoyeche; `setup_env.py` `.env`-e `FISH_API_KEY=` line jog kore.
+- Fish webhook-e call-er khoroch thake na, tai Calls-e khoroch nei. Fish Audio-r billing page-e dekhun.
+- **Baki (apnar key lagbe):** asol Publish, asol phone call, Twilio.
