@@ -10,15 +10,16 @@ services:
     environment:
       DEBUG: "False"
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
-      DATABASE_URL: postgres://voice_platform:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@voice-platform-db:5432/voice_platform
+      DATABASE_URL: postgres://voice_platform:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@voice-platform-bland-db:5432/voice_platform
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required}
-      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      BLAND_API_KEY: ${BLAND_API_KEY:-}
+      BLAND_WEBHOOK_SECRET: ${BLAND_WEBHOOK_SECRET:-}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
     expose:
       - "8000"
     depends_on:
-      voice-platform-db:
+      voice-platform-bland-db:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
@@ -27,8 +28,9 @@ services:
       retries: 5
       start_period: 60s
 
-  # The name is unique, because web also shares a network with Dokploy's other apps.
-  voice-platform-db:
+  # The name is unique, because web also shares a network with Dokploy's other apps,
+  # including the ElevenLabs and Fish Audio versions of this platform.
+  voice-platform-bland-db:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:

@@ -1,97 +1,107 @@
-"""Check ElevenLabs post-call webhooks and save the call."""
+"""Check Bland post-call webhooks and save the call."""
 
 import hashlib
 import hmac
-import time
-from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
-from ..models import Agent, Call, ProviderWebhook
-from .crypto import SecretUnreadable
+from django.conf import settings
+from django.utils.dateparse import parse_datetime
 
-MAX_AGE_SECONDS = 30 * 60
+from ..models import Agent, Call, PhoneNumber
 
 
-def is_genuine(body, header, now=None):
-    """The header looks like: t=1739537297,v0=<sha256 of "t.body">."""
-    parts = dict(part.split('=', 1) for part in header.split(',') if '=' in part)
-    sent_at, signature = parts.get('t', ''), parts.get('v0', '')
-    if not (sent_at.isascii() and sent_at.isdigit()) or not signature:
+def is_genuine(body, signature):
+    """The signature is the sha256 HMAC of the exact body. It has no time in it."""
+    secret = settings.BLAND_WEBHOOK_SECRET
+    # Bland sends an empty signature when the account has no signing secret.
+    if not secret or not signature:
         return False
-    if abs((now or time.time()) - int(sent_at)) > MAX_AGE_SECONDS:
-        return False
-    for webhook in ProviderWebhook.objects.all():
-        try:
-            secret = webhook.get_secret()
-        except SecretUnreadable:
-            continue
-        expected = hmac.new(
-            secret.encode(), sent_at.encode() + b'.' + body, hashlib.sha256
-        ).hexdigest()
-        if hmac.compare_digest(expected.encode(), signature.encode()):
-            return True
-    return False
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), signature.strip().encode())
 
 
 def save_call(event):
-    """Return the saved call, or None when the event is not about one of our agents."""
-    data = event.get('data')
-    if event.get('type') != 'post_call_transcription' or not isinstance(data, dict):
+    """Return the saved call, or None when the event is not a finished call of our agents."""
+    call_id = event.get('call_id')
+    # Bland can also report steps during a call. Only the final report is complete.
+    if not call_id or event.get('completed') is not True:
         return None
-    conversation_id = data.get('conversation_id')
-    agent = Agent.objects.filter(provider_agent_id=data.get('agent_id') or '-').first()
-    if agent is None or not conversation_id:
+    agent = _agent_of(event)
+    if agent is None:
         return None
 
-    metadata = data.get('metadata') or {}
-    analysis = data.get('analysis') or {}
-    phone_call = metadata.get('phone_call') or {}
-    # ElevenLabs may send the same call again, so the conversation ID decides.
+    summary = str(event.get('summary') or '').strip()
+    values = {
+        'agent': agent,
+        'caller_phone': str(event.get('from') or '')[:32],
+        'direction': 'outbound' if event.get('inbound') is False else 'inbound',
+        'started_at': _moment(event.get('started_at') or event.get('created_at')),
+        'duration_seconds': _seconds(event),
+        'result': str(event.get('status') or 'unknown')[:20],
+        'title': summary.split('. ')[0][:200],
+        'summary': summary,
+        'end_reason': _end_reason(event)[:200],
+        'cost_usd': _money(event.get('price')),
+    }
+    transcript = _transcript(event.get('transcripts'), agent.name)
+    if transcript:  # A repeated report can come without it. Then keep the saved one.
+        values['transcript'] = transcript
+    # Bland may send the same call again, so the call ID decides.
     call, _ = Call.objects.update_or_create(
-        conversation_id=str(conversation_id)[:100],
-        defaults={
-            'agent': agent,
-            'caller_phone': str(phone_call.get('external_number') or '')[:32],
-            'direction': str(phone_call.get('direction') or 'browser')[:20],
-            'started_at': _moment(metadata.get('start_time_unix_secs')),
-            'duration_seconds': _whole_number(metadata.get('call_duration_secs')),
-            'result': str(analysis.get('call_successful') or 'unknown')[:20],
-            'title': str(analysis.get('call_summary_title') or '')[:200],
-            'summary': str(analysis.get('transcript_summary') or ''),
-            'end_reason': str(metadata.get('termination_reason') or '')[:200],
-            'cost_usd': _money(metadata.get('cost_fiat')),
-            'transcript': _transcript(data.get('transcript'), agent.name),
-        },
+        conversation_id=str(call_id)[:100], defaults=values
     )
     return call
 
 
+def _agent_of(event):
+    """Bland does not send the agent, but the called number tells who answered."""
+    number = PhoneNumber.objects.filter(phone_number=str(event.get('to') or '-')).first()
+    if number is None or not number.connected_agent_id:
+        return None
+    return Agent.objects.filter(provider_agent_id=number.connected_agent_id).first()
+
+
+def _end_reason(event):
+    if event.get('error_message'):
+        return str(event['error_message'])
+    if event.get('transferred_to'):
+        return f'Transferred to {event["transferred_to"]}'
+    ended_by = str(event.get('call_ended_by') or '')
+    return f'Ended by {ended_by.lower()}' if ended_by else ''
+
+
 def _transcript(turns, agent_name):
+    speakers = {'assistant': agent_name, 'user': 'Caller'}
     lines = []
     for turn in turns if isinstance(turns, list) else []:
-        if isinstance(turn, dict) and turn.get('message'):
-            speaker = agent_name if turn.get('role') == 'agent' else 'Caller'
-            lines.append(f'{speaker}: {turn["message"]}')
+        if isinstance(turn, dict) and turn.get('text') and turn.get('user') in speakers:
+            lines.append(f'{speakers[turn["user"]]}: {str(turn["text"]).strip()}')
     return '\n'.join(lines)
 
 
-def _moment(seconds):
+def _moment(text):
     try:
-        return datetime.fromtimestamp(int(seconds), timezone.utc)
-    except (TypeError, ValueError, OverflowError, OSError):
+        return parse_datetime(str(text or ''))
+    except ValueError:
         return None
 
 
-def _whole_number(value):
-    try:
-        return max(0, int(value))
-    except (TypeError, ValueError, OverflowError):
-        return 0
+def _seconds(event):
+    """"corrected_duration" is in seconds, "call_length" in minutes."""
+    exact = _number(event.get('corrected_duration'))
+    if exact is None:
+        exact = (_number(event.get('call_length')) or 0) * 60
+    return max(0, round(exact))
 
 
 def _money(value):
+    amount = _number(value)
+    return amount if amount is None or abs(amount) < 10_000 else None
+
+
+def _number(value):
     try:
-        amount = Decimal(str(value))
-        return amount if amount.is_finite() and abs(amount) < 10_000 else None
+        number = Decimal(str(value))
     except InvalidOperation:
         return None
+    return number if number.is_finite() and abs(number) < 1_000_000 else None

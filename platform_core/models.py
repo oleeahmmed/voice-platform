@@ -49,9 +49,8 @@ class Agent(models.Model):
     instructions = models.TextField(
         help_text='What this agent should do for callers. Safety rules are added automatically.'
     )
-    voice_id = models.CharField(max_length=64, blank=True, help_text='ElevenLabs voice ID.')
-    llm_model = models.CharField(
-        max_length=64, blank=True, help_text='Model name in ElevenLabs. Empty = platform default.'
+    voice_id = models.CharField(
+        max_length=64, blank=True, help_text='Bland voice ID. Empty = default voice.'
     )
     transfer_phone = models.CharField(
         max_length=16,
@@ -63,7 +62,7 @@ class Agent(models.Model):
         'Tool', blank=True, related_name='agents', help_text='Tools this agent may use.'
     )
     encrypted_gateway_token = models.TextField(blank=True, editable=False)
-    # Set by services/elevenlabs.py when the agent is published.
+    # Set by services/bland.py when the agent is published.
     provider_agent_id = models.CharField(max_length=100, blank=True, editable=False)
     provider_secret_id = models.CharField(max_length=100, blank=True, editable=False)
     published_at = models.DateTimeField(null=True, editable=False)
@@ -288,40 +287,6 @@ class ToolParameter(models.Model):
             raise ValidationError({'required': 'A value inside the path is always required.'})
 
 
-class PublishedTool(models.Model):
-    """Which ElevenLabs tool belongs to which tool of an agent."""
-
-    agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name='published_tools')
-    # Kept when the tool is deleted here, so it can still be removed in ElevenLabs.
-    tool = models.ForeignKey(Tool, on_delete=models.SET_NULL, null=True, related_name='+')
-    provider_tool_id = models.CharField(max_length=100)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=['agent', 'tool'], name='unique_published_tool'),
-        ]
-
-    def __str__(self):
-        return self.provider_tool_id
-
-
-class ProviderWebhook(models.Model):
-    """The ElevenLabs webhook that reports finished calls to this server."""
-
-    url = models.CharField(max_length=300, unique=True)
-    provider_webhook_id = models.CharField(max_length=100)
-    encrypted_secret = models.TextField()
-
-    def __str__(self):
-        return self.url
-
-    def set_secret(self, value):
-        self.encrypted_secret = crypto.encrypt(value)
-
-    def get_secret(self):
-        return crypto.decrypt(self.encrypted_secret)
-
-
 class PhoneNumber(models.Model):
     phone_number = models.CharField(
         max_length=16, unique=True, validators=[phone_validator],
@@ -336,6 +301,8 @@ class PhoneNumber(models.Model):
         'Twilio Account SID', max_length=34, validators=[twilio_sid_validator]
     )
     encrypted_twilio_token = models.TextField(blank=True, editable=False)
+    # Bland's own key for this Twilio account.
+    encrypted_provider_key = models.TextField(blank=True, editable=False)
     provider_phone_id = models.CharField(max_length=100, blank=True, editable=False)
     connected_agent_id = models.CharField(max_length=100, blank=True, editable=False)
     connected_at = models.DateTimeField(null=True, editable=False)
@@ -352,9 +319,15 @@ class PhoneNumber(models.Model):
     def get_twilio_token(self):
         return crypto.decrypt(self.encrypted_twilio_token) if self.encrypted_twilio_token else ''
 
+    def set_provider_key(self, value):
+        self.encrypted_provider_key = crypto.encrypt(value) if value else ''
+
+    def get_provider_key(self):
+        return crypto.decrypt(self.encrypted_provider_key) if self.encrypted_provider_key else ''
+
 
 class Call(models.Model):
-    """One finished conversation, saved from the ElevenLabs webhook."""
+    """One finished conversation, saved from the Bland webhook."""
 
     conversation_id = models.CharField(max_length=100, unique=True)
     agent = models.ForeignKey(Agent, on_delete=models.SET_NULL, null=True, related_name='calls')
@@ -362,7 +335,7 @@ class Call(models.Model):
     caller_phone = models.CharField(max_length=32, blank=True)
     started_at = models.DateTimeField(null=True, db_index=True)
     duration_seconds = models.PositiveIntegerField(default=0)
-    result = models.CharField(max_length=20, blank=True, help_text="ElevenLabs' own opinion.")
+    result = models.CharField(max_length=20, blank=True, help_text='Call status in Bland.')
     title = models.CharField(max_length=200, blank=True)
     summary = models.TextField(blank=True)
     transcript = models.TextField(blank=True)

@@ -1,57 +1,46 @@
 import hashlib
 import hmac
 import json
-import time
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .models import Call, PhoneNumber, ProviderWebhook, ToolCall
-from .services import elevenlabs, phone_numbers
+from .models import Call, PhoneNumber, ToolCall
+from .services import bland, phone_numbers
 from .tests_gateway import make_agent
-from .tests_publish import READY, FakeElevenLabs
+from .tests_publish import READY, FakeBland
 
 EVENT = {
-    'type': 'post_call_transcription',
-    'data': {
-        'agent_id': 'agent_x', 'conversation_id': 'conv_1',
-        'transcript': [
-            {'role': 'agent', 'message': 'Hi, I am Leo.'},
-            {'role': 'user', 'message': 'Where is my order?'},
-            {'role': 'agent', 'message': None, 'tool_calls': [{}]},
-        ],
-        'metadata': {
-            'start_time_unix_secs': 1739537297, 'call_duration_secs': 95, 'cost_fiat': 0.1234,
-            'termination_reason': 'Client ended call',
-            'phone_call': {'direction': 'inbound', 'external_number': '+15125550101'},
-        },
-        'analysis': {
-            'call_successful': 'success', 'transcript_summary': 'Asked about an order.',
-            'call_summary_title': 'Order question',
-        },
-    },
+    'call_id': 'call_1', 'to': '+15125550130', 'from': '+15125550101', 'inbound': True,
+    'completed': True, 'status': 'completed', 'call_length': 1.6, 'corrected_duration': '95',
+    'started_at': '2026-09-12T20:39:03.168Z', 'price': 0.224, 'error_message': None,
+    'call_ended_by': 'USER', 'summary': 'Asked about an order. It is out for delivery.',
+    'transcripts': [
+        {'id': 1, 'user': 'assistant', 'text': 'Hi, I am Leo. '},
+        {'id': 2, 'user': 'user', 'text': 'Where is my order?'},
+        {'id': 3, 'user': 'agent-action', 'text': 'Ended call'},
+    ],
 }
 
 
+@READY
 class WebhookTests(TestCase):
     def setUp(self):
         self.agent, _ = make_agent()
         self.agent.provider_agent_id = 'agent_x'
         self.agent.save()
-        webhook = ProviderWebhook(url='https://x', provider_webhook_id='w')
-        webhook.set_secret('hook-secret')
-        webhook.save()
+        PhoneNumber.objects.create(
+            phone_number='+15125550130', agent=self.agent, connected_agent_id='agent_x'
+        )
 
-    def send(self, event, secret='hook-secret', age=0, header=None):
+    def send(self, event, secret='hook-secret', signature=None):
         body = event if isinstance(event, bytes) else json.dumps(event).encode()
-        sent_at = str(int(time.time()) - age)
-        signature = hmac.new(
-            secret.encode(), sent_at.encode() + b'.' + body, hashlib.sha256
-        ).hexdigest()
+        if signature is None:
+            signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         return self.client.post(
-            reverse('elevenlabs-webhook'), body, content_type='application/json',
-            headers={'ElevenLabs-Signature': header if header is not None else f't={sent_at},v0={signature}'},
+            reverse('bland-webhook'), body, content_type='application/json',
+            headers={'X-Webhook-Signature': signature},
         )
 
     def test_call_is_saved_once(self):
@@ -59,34 +48,47 @@ class WebhookTests(TestCase):
         self.send(EVENT)
         call = Call.objects.get()
         self.assertEqual(call.agent, self.agent)
-        self.assertEqual(call.caller_phone, '+15125550101')
+        self.assertEqual((call.caller_phone, call.direction), ('+15125550101', 'inbound'))
         self.assertEqual(call.duration_seconds, 95)
+        self.assertEqual(call.started_at.isoformat(), '2026-09-12T20:39:03.168000+00:00')
+        self.assertEqual((call.title, call.result), ('Asked about an order', 'completed'))
+        self.assertEqual((call.end_reason, str(call.cost_usd)), ('Ended by user', '0.2240'))
         self.assertEqual(call.transcript, 'Leo: Hi, I am Leo.\nCaller: Where is my order?')
 
-    def test_forged_or_old_messages_are_refused(self):
+    def test_forged_messages_are_refused(self):
         self.assertEqual(self.send(EVENT, secret='wrong').status_code, 401)
-        self.assertEqual(self.send(EVENT, age=3600).status_code, 401)
-        self.assertEqual(self.send(EVENT, age=-3600).status_code, 401)
-        for header in ['', 'x', 't=1', 't=abc,v0=1', 't=²,v0=é']:
-            with self.subTest(header=header):
-                self.assertEqual(self.send(EVENT, header=header).status_code, 401)
+        for signature in ['', 'x', 'é']:
+            with self.subTest(signature=signature):
+                self.assertEqual(self.send(EVENT, signature=signature).status_code, 401)
+        with override_settings(BLAND_WEBHOOK_SECRET=''):
+            self.assertEqual(self.send(EVENT, secret='').status_code, 401)
         self.assertFalse(Call.objects.exists())
 
     def test_other_events_are_accepted_but_not_saved(self):
-        foreign = {**EVENT, 'data': {**EVENT['data'], 'agent_id': 'someone_else'}}
-        for event in [foreign, {'type': 'post_call_audio', 'data': {}}, {'type': 'x'}, []]:
-            with self.subTest(event=str(event)[:30]):
+        events = [
+            {**EVENT, 'to': '+15125559999'}, {**EVENT, 'completed': False},
+            {'event_type': 'dispositions', 'call_id': 'call_1'}, {}, [],
+        ]
+        for event in events:
+            with self.subTest(event=str(event)[:40]):
                 self.assertEqual(self.send(event).json(), {'saved': False})
         self.assertEqual(self.send(b'not json').status_code, 400)
 
     def test_incomplete_call_is_still_saved(self):
-        data = {'agent_id': 'agent_x', 'conversation_id': 'c2', 'metadata': None, 'transcript': None}
-        self.assertTrue(self.send({**EVENT, 'data': data}).json()['saved'])
-        self.assertEqual(Call.objects.get().direction, 'browser')
+        event = {'call_id': 'c2', 'to': '+15125550130', 'completed': True, 'call_length': 0.5,
+                 'transcripts': None, 'price': 'x', 'started_at': 'x'}
+        self.assertTrue(self.send(event).json()['saved'])
+        call = Call.objects.get()
+        self.assertEqual((call.duration_seconds, call.cost_usd, call.started_at), (30, None, None))
+
+    def test_repeated_report_does_not_erase_the_transcript(self):
+        self.send(EVENT)
+        self.send({**EVENT, 'transcripts': []})
+        self.assertIn('Where is my order?', Call.objects.get().transcript)
 
     def test_admin_shows_the_tools_of_the_call(self):
         self.send(EVENT)
-        ToolCall.objects.create(tool_name='order_status', outcome='success', conversation_id='conv_1')
+        ToolCall.objects.create(tool_name='order_status', outcome='success', conversation_id='call_1')
         self.client.force_login(get_user_model().objects.create_superuser('boss'))
         page = self.client.get(
             reverse('admin:platform_core_call_change', args=[Call.objects.get().pk])
@@ -99,41 +101,104 @@ class WebhookTests(TestCase):
 
 @READY
 class PhoneNumberTests(TestCase):
+    NUMBER = '+15125550130'
+
     def setUp(self):
         self.agent, _ = make_agent()
-        self.fake = FakeElevenLabs(self)
+        self.fake = FakeBland(self)
         self.client.force_login(get_user_model().objects.create_superuser('boss'))
 
     def data(self, **changes):
         return {
-            'phone_number': '+15125550130', 'label': 'Main', 'agent': self.agent.pk,
+            'phone_number': self.NUMBER, 'label': 'Main', 'agent': self.agent.pk,
             'twilio_account_sid': 'AC' + 'a' * 32, 'new_token': 'twilio-token-1', **changes,
         }
+
+    def add(self):
+        self.client.post(reverse('admin:platform_core_phonenumber_add'), self.data())
+        return PhoneNumber.objects.get()
 
     def test_connect_change_and_disconnect(self):
         add = reverse('admin:platform_core_phonenumber_add')
         self.assertContains(self.client.post(add, self.data(new_token='')), 'Enter the Auth Token')
-        self.assertEqual(self.client.post(add, self.data()).status_code, 302)
-        number = PhoneNumber.objects.get()
+        number = self.add()
         self.assertNotIn('twilio-token-1', number.encrypted_twilio_token)
         url = reverse('admin:platform_core_phonenumber_connect', args=[number.pk])
         self.assertContains(self.client.post(url), 'Publish the agent first')
 
-        elevenlabs.publish(self.agent)
+        bland.publish(self.agent)
+        with override_settings(BLAND_WEBHOOK_SECRET=''):
+            self.assertContains(self.client.post(url), 'BLAND_WEBHOOK_SECRET is empty')
         page = self.client.post(url, follow=True)
         self.assertContains(page, 'Leo answers this number')
         self.assertNotContains(page, 'twilio-token-1')
+        self.assertNotContains(page, 'enc-key-1')
         number.refresh_from_db()
-        sent = self.fake.items[number.provider_phone_id]
-        self.assertEqual((sent['token'], sent['agent_id']),
-                         ('twilio-token-1', self.agent.provider_agent_id))
+        self.assertEqual(self.fake.account['auth_token'], 'twilio-token-1')
+        self.assertNotIn('enc-key-1', number.encrypted_provider_key)
+        self.assertEqual(self.fake.answered_by, {self.NUMBER: self.agent.provider_agent_id})
+        # Other keys, such as "prompt", would disconnect the agent.
+        self.assertEqual(self.fake.numbers[self.NUMBER], {
+            'webhook': 'https://voice.example.com/api/webhooks/bland/',
+            'timezone': 'America/New_York',
+        })
 
         number.agent = None
         number.save()
         self.assertIn('Press Connect again', phone_numbers.status(number))
         phone_numbers.connect(number)
-        self.assertEqual(self.fake.items[number.provider_phone_id]['agent_id'], None)
-        self.assertEqual(self.fake.count('phone'), 1)
+        self.assertEqual(self.fake.answered_by, {})
+        self.assertIn('no agent answers', phone_numbers.status(number))
+        paths = [path for _, path in self.fake.calls]
+        self.assertEqual((paths.count('/v1/accounts'), paths.count('/v1/inbound/insert')), (1, 1))
+
+    def test_failure_halfway_is_visible_and_can_be_repeated(self):
+        number = self.add()
+        bland.publish(self.agent)
+        self.fake.fail = {'attach': (409, {'errors': [{'message': 'number is busy'}]})}
+        with self.assertRaisesMessage(bland.PublishError, 'number is busy'):
+            phone_numbers.connect(PhoneNumber.objects.get())
+        self.assertIn('Press Connect again', phone_numbers.status(PhoneNumber.objects.get()))
+        self.fake.fail = {'5125550130': (500, {})}  # only the webhook step
+        with self.assertRaises(bland.PublishError):
+            phone_numbers.connect(PhoneNumber.objects.get())
+        self.assertIn('Press Connect again', phone_numbers.status(PhoneNumber.objects.get()))
+        self.fake.fail = {}
+        phone_numbers.connect(PhoneNumber.objects.get())
+        number.refresh_from_db()
+        self.assertIn('Leo answers', phone_numbers.status(number))
+
+    def test_number_that_is_already_in_bland(self):
+        number = self.add()
+        bland.publish(self.agent)
+        self.fake.numbers[self.NUMBER] = {}
+        phone_numbers.connect(number)
+        self.assertIn('Leo answers', phone_numbers.status(number))
+
+    def test_number_of_another_account_is_refused(self):
+        number = self.add()
+        bland.publish(self.agent)
+        self.fake.fail = {
+            'insert': (200, {'status': 'success', 'inserted': []}), '5125550130': (404, {}),
+        }
+        with self.assertRaisesMessage(bland.PublishError, 'belongs to this Twilio account'):
+            phone_numbers.connect(number)
+        # A v1 address can report an error with status 200.
+        self.fake.fail = {'insert': (200, {'status': 'error', 'message': 'wrong account'})}
+        with self.assertRaisesMessage(bland.PublishError, 'wrong account'):
+            phone_numbers.connect(number)
+
+    def test_new_twilio_login_is_sent_to_bland(self):
+        number = self.add()
+        bland.publish(self.agent)
+        phone_numbers.connect(number)
+        url = reverse('admin:platform_core_phonenumber_change', args=[number.pk])
+        self.client.post(url, self.data(label='Other', new_token=''))
+        self.assertTrue(PhoneNumber.objects.get().encrypted_provider_key)
+        self.client.post(url, self.data(new_token='twilio-token-2'))
+        self.assertFalse(PhoneNumber.objects.get().encrypted_provider_key)
+        phone_numbers.connect(PhoneNumber.objects.get())
+        self.assertEqual(self.fake.account['auth_token'], 'twilio-token-2')
 
 
 class ServerTests(TestCase):

@@ -21,6 +21,9 @@ def build_env(template):
     for line in template.splitlines():
         name = line.split('=', 1)[0]
         lines.append(f'{name}={generated[name]}' if name in generated else line)
+    # .env.example is shared with the main branch, which uses ElevenLabs.
+    lines = [line for line in lines if not line.startswith('ELEVENLABS_API_KEY=')]
+    lines += ['', '# From bland.ai.', 'BLAND_API_KEY=', 'BLAND_WEBHOOK_SECRET=']
     return '\n'.join(lines) + '\n'
 
 

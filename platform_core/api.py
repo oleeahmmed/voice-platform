@@ -24,6 +24,17 @@ class GatewayRequestSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True, max_length=32, default=''
     )
 
+    def validate(self, data):
+        # Bland sends "{{from}}" as it is when a call has no such value, for example in the browser.
+        for name in ['conversation_id', 'caller_phone']:
+            if '{{' in (data[name] or ''):
+                data[name] = ''
+        data['arguments'] = {
+            name: None if isinstance(value, str) and value.startswith('{{input.') else value
+            for name, value in data['arguments'].items()
+        }
+        return data
+
 
 def authenticated_agent(agent_id, token):
     agent = (
@@ -63,14 +74,14 @@ def run_agent_tool(request, agent_id, tool_name):
 
 @csrf_exempt
 @require_POST
-def elevenlabs_webhook(request):
+def bland_webhook(request):
     """A plain Django view: the signature covers the exact bytes of the body."""
-    if not calls.is_genuine(request.body, request.headers.get('ElevenLabs-Signature', '')):
+    if not calls.is_genuine(request.body, request.headers.get('X-Webhook-Signature', '')):
         return JsonResponse({'detail': 'Invalid signature.'}, status=401)
     try:
         event = json.loads(request.body)
     except ValueError:
         return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
-    # Unknown events are accepted too: repeated errors make ElevenLabs switch the webhook off.
+    # Unknown events are accepted too, so Bland does not send them again.
     saved = calls.save_call(event) if isinstance(event, dict) else None
     return JsonResponse({'saved': saved is not None})

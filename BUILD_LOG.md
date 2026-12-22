@@ -656,3 +656,27 @@ Platform-er tool engine-e **ek line-o code bodlate hoyni**. `demo_data.py`-te ja
 8. Asol phone theke call, tarpor **Calls** dekhun.
 
 Deploy-er niyom: [DEPLOY.md](DEPLOY.md)
+
+---
+
+## Dhap 11: Bland AI (`bland` branch)
+
+`main` branch ElevenLabs-er, `fish` branch Fish Audio-r, `bland` branch Bland AI-er. Tinta alada chole. Upor-er dhap gulote jekhane ElevenLabs lekha, ei branch-e shekhane Bland.
+
+| | `main` (ElevenLabs) | `bland` (Bland AI) |
+|---|---|---|
+| Agent publish | `services/elevenlabs.py` | `services/bland.py` (v2 Agents API) |
+| Key | `ELEVENLABS_API_KEY` | `BLAND_API_KEY` ar `BLAND_WEBHOOK_SECRET` |
+| Tool | Alada item, ID mone rakhi | Agent-er version-er bhitore, tai alada table nei |
+| Tool-er login | `X-Agent-Token` | Eki; token Bland-er secret store-e, agent-e shudhu reference |
+| Webhook | Publish banay | Connect protita phone number-e boshay: `/api/webhooks/bland/` |
+| Kon agent-er call | Webhook-e agent ID ashe | Agent ID ashe na, tai jei number-e call esheche ta diye khuji |
+| Twilio | ElevenLabs nije jukto kore | Bland nije jukto kore |
+| Local database | `db.sqlite3` | `db-bland.sqlite3` |
+| LLM bachai | Ache | Nei, Bland nijer model chalay |
+
+- Publish dui dhape: age version save, tarpor production-e promote. Majhe bhangle caller purono version-i pay.
+- Greeting-er alada ghor Bland-er agent-e nei, tai prompt-e bola ache thik oi kotha diye shuru korte. Hubohu na-o bolte pare.
+- Bland-e Bangla nei.
+- `.env.example` shob branch-e eki; `setup_env.py` `.env`-e Bland-er duita line jog kore.
+- **Baki (apnar key lagbe):** asol Publish, voice test, transfer, Twilio Connect, asol phone call. Voice test-e ekta tool-e uddhriti chinho (") shoho lekha diye dekhte hobe: Bland oita JSON-e thik moto boshay kina docs-e lekha nei.

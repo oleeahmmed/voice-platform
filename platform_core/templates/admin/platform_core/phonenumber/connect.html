@@ -12,7 +12,7 @@
 {% block content %}
 <div id="content-main">
 {% for problem in problems %}<p class="errornote">{{ problem }}</p>{% endfor %}
-<ul class="messagelist"><li class="warning">Connecting replaces what this number does in Twilio now. From then on the agent answers every call to it.</li></ul>
+<ul class="messagelist"><li class="warning">Connecting gives Bland the login of this Twilio account and replaces what this number does now, for calls and for text messages. From then on the agent answers every call to it.</li></ul>
 <fieldset class="module aligned">
 <h2>Connect this number</h2>
 <div class="form-row"><strong>Number:</strong> {{ number.phone_number }}</div>

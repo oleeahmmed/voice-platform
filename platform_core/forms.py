@@ -80,6 +80,8 @@ class PhoneNumberForm(forms.ModelForm):
     def save(self, commit=True):
         if self.cleaned_data['new_token']:
             self.instance.set_twilio_token(self.cleaned_data['new_token'])
+        if self.cleaned_data['new_token'] or 'twilio_account_sid' in self.changed_data:
+            self.instance.set_provider_key('')  # Bland must get the new login.
         return super().save(commit)
 
 

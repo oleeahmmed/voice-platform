@@ -29,7 +29,9 @@ SECRET_KEY = config('SECRET_KEY')
 # Encrypts client API keys in the database (platform_core/services/crypto.py).
 ENCRYPTION_KEY = config('ENCRYPTION_KEY')
 
-ELEVENLABS_API_KEY = config('ELEVENLABS_API_KEY', default='')
+BLAND_API_KEY = config('BLAND_API_KEY', default='').strip()
+# Bland signs its reports about finished calls with this. Made in Bland, shown there once.
+BLAND_WEBHOOK_SECRET = config('BLAND_WEBHOOK_SECRET', default='').strip()
 # Public https address of this server. Empty = agents are published without tools.
 PUBLIC_BASE_URL = config('PUBLIC_BASE_URL', default='').strip()
 
@@ -110,9 +112,10 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 # SQLite on a developer's computer, PostgreSQL when DATABASE_URL is set.
+# Own file name: the main branch (ElevenLabs) keeps its data in db.sqlite3.
 DATABASES = {
     'default': dj_database_url.parse(
-        config('DATABASE_URL', default=f'sqlite:///{(BASE_DIR / "db.sqlite3").as_posix()}'),
+        config('DATABASE_URL', default=f'sqlite:///{(BASE_DIR / "db-bland.sqlite3").as_posix()}'),
         conn_max_age=60,
         conn_health_checks=True,
     )
